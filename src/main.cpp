@@ -54,5 +54,15 @@ int main()
                   << velocity.y << ", "
                   << velocity.z << "\n";
     }
+
+    Vector3 r(0.02, 0.0, 0.0);
+    Vector3 force(0.0, 0.0, 5.0);
+
+    Vector3 torque = glm::cross(r, force);
+
+    std::cout << "Torque: "
+              << torque.x << ", "
+              << torque.y << ", "
+              << torque.z << std::endl;
     return 0;
 }

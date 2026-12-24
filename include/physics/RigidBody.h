@@ -1,7 +1,17 @@
+// collision/force acts on cereal piece
+// torque is calculated using cross prod of lever arm and force
+// angular acceleration calced via obj's moment of inertia
+// angular velocitty updated to integrate angular acceleration over the timestep
+// orientation updated with use of quaternion to rotate cereal piece
+
 #pragma once
 
+#define GLM_ENABLE_EXPERIMENTAL
 #include "math/Vector3.h"
 #include "collision/AABB.h"
+#include <glm/gtc/quaternion.hpp> //quat storing obj orientation
+#include <glm/gtx/quaternion.hpp> //quat-to-matrix conversino funct
+
 // utilizes encapsulation
 class RigidBody
 {
@@ -16,8 +26,21 @@ private:
     Vector3 acceleration;
     Vector3 halfExtents; // half extents of bounding box for collision detection
 
-    // Forces acting on body
+    // Forces acting on body to process together
     Vector3 accumForce;
+
+    // rotational state
+    Vector3 angularVelocity;
+    Vector3 angularAcceleration;
+
+    // orientation
+    glm::dquat orientation; // quaternions for 3D space; stores obj's orientation
+
+    // accumulated rotational force
+    Vector3 accumTorque;
+
+    // inverse inertia tensor in obj local coord sys; avoids calcing inverse matrix every time.
+    glm::dmat3 inverseInertiaTensor;
 
 public:
     void translate(const Vector3 &displacement); // function to allow physics world to move body by specified displacement vector. This is used to resolve collisions by moving bodies apart.
@@ -36,6 +59,8 @@ public:
 
     void applyImpulse(const Vector3 &impulse); // impulse function
 
+    void integrateAngular(double deltaTime); // update angular velocity and orientation
+
     // accessor getter
     double getMass() const;
     const Vector3 &getPosition() const; // passing vec by reference w/out copying. prevents caller function from modifying rigid body
@@ -45,4 +70,12 @@ public:
     // getter for collision detection
     AABB getAABB() const;                            // returns bounding box of rigid body for collision detection
     void setHalfExtents(const Vector3 &halfExtents); // set half extents of bounding box for collision detection
+
+    void applyForceAtPoint(
+        const Vector3 &force,
+        const Vector3 &point);
+
+    void updateInertiaTensor();
+
+    glm::dmat3 getInverseInertiaTensorWorld() const;
 };

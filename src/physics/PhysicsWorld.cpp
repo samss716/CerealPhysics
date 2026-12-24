@@ -1,6 +1,7 @@
 // Application of physics engine; applying gravity and coordinating simulation steps, handles collision detection and applies impulse response
 #include "physics/PhysicsWorld.h"
 #include <algorithm>
+#include <cmath>
 
 // broad phase AABB
 std::vector<std::pair<std::size_t, std::size_t>> PhysicsWorld::detectCollisions() const
@@ -45,6 +46,7 @@ void PhysicsWorld::step(double deltaTime)
         Vector3 gravityForce = gravity * body.getMass();
         body.applyForce(gravityForce);
         body.integrate(deltaTime);
+        body.integrateAngular(deltaTime);
     }
     resolveCollisions(); // resolve collisions after all bodies have been updated
 }
@@ -97,7 +99,7 @@ std::vector<CollisionInfo> PhysicsWorld::detectNarrowPhaseCollisions() const
 
             if (distance > 1e-8) // avoid division by zero
             {
-                normal = delta / distance; // normalize delta to get collision normal
+                normal = delta / distance; // normalize center-to-center displacement to perserve dirction
             }
             else
             {
@@ -120,6 +122,10 @@ void PhysicsWorld::resolveCollisions(double restitution)
 {
     auto collisions = detectNarrowPhaseCollisions(); // getting all confirmed collisions from narrow phase
 
+    // adding friction coefficients
+    const double staticFriction = 0.5;
+    const double dynamicFriction = 0.3; // tuning values
+
     for (const CollisionInfo &collision : collisions)
     {
         RigidBody &bodyA = bodies[collision.bodyAIndex];
@@ -128,33 +134,73 @@ void PhysicsWorld::resolveCollisions(double restitution)
         // Calculate relative velocity
         Vector3 relativeVelocity = bodyB.getVelocity() - bodyA.getVelocity();
 
-        // Calculate relative velocity along the normal with dot product
+        // project relative velocity onto the unit collision normal.
+        // result is a scalar representing relative speed along the normal.
         double velocityAlongNormal = glm::dot(relativeVelocity, collision.normal);
 
         // Calculate impulse scalar/inverse massess
         double inverseMassA = 1.0 / bodyA.getMass();
         double inverseMassB = 1.0 / bodyB.getMass();
 
-        if (velocityAlongNormal < 0) // impulse calculation only if bodies are moving towards each other; want positional correction even if they are moving apart to prevent sinking due to numerical errors
+        double inverseMassSum = inverseMassA + inverseMassB;
+
+        // normal impulse
+        double normalImpulseMagnitude = 0.0;
+
+        if (velocityAlongNormal < 0.0) // impulse calculation only if bodies are moving towards each other; want positional correction even if they are moving apart to prevent sinking due to numerical errors
         {
             // calc impulse magnitude
-            double impulseMagnitude = -(1.0 + restitution) * velocityAlongNormal / (inverseMassA + inverseMassB);
+            normalImpulseMagnitude = -(1.0 + restitution) * velocityAlongNormal / inverseMassSum;
 
             // convert scalar impulse into a vector
             //  Apply impulse to both bodies
-            Vector3 impulse = impulseMagnitude * collision.normal;
+            Vector3 normalImpulse = normalImpulseMagnitude * collision.normal;
 
             // apply equal and opposite impulses to the two bodies
-            bodyA.applyImpulse(-impulse);
-            bodyB.applyImpulse(impulse);
+            bodyA.applyImpulse(-normalImpulse);
+            bodyB.applyImpulse(normalImpulse);
+
+            // recalculating relative velocity after normal impulse to apply friction impulse
+            relativeVelocity = bodyB.getVelocity() - bodyA.getVelocity();
+
+            // calculating tangential velocity for friction impulse; vector projection subtraction. Removes normal component of relative velocity to leave only tangential sliding.
+            Vector3 tangentVelocity = relativeVelocity - glm::dot(relativeVelocity, collision.normal) * collision.normal;
+
+            // isolating tangential motion to calculate how much friction should oppose it. Converts tangetial velocity into unit direction vector.
+            double tangentLength = glm::length(tangentVelocity);
+
+            if (tangentLength > 1e-8) // avoid division by zero
+            {
+                tangentVelocity /= tangentLength; // normalize to get tangent direction
+
+                // Calculate unconstrained friction impulse needed to eliminate relative tangential velcoity.
+                double frictionImpulseMagnitude = -glm::dot(relativeVelocity, tangentVelocity) / inverseMassSum;
+
+                Vector3 frictionImpulse;
+
+                // static friction: if friction impulse is less than normal impulse * static friction coefficient, use static friction; otherwise, use dynamic friction
+                if (std::abs(frictionImpulseMagnitude) < normalImpulseMagnitude * staticFriction)
+                {
+                    frictionImpulse = frictionImpulseMagnitude * tangentVelocity; // static friction
+                }
+                else
+                {
+                    frictionImpulse = -normalImpulseMagnitude * dynamicFriction * tangentVelocity; // dynamic friction
+                }
+
+                // Apply equal and opposite friction impulses to the two bodies
+                bodyA.applyImpulse(-frictionImpulse);
+                bodyB.applyImpulse(frictionImpulse);
+            }
         }
 
         // Positional correction to prevent sinking due to numerical errors, moves bodies apart along the collision normal based on penetration depth and inverse masses
         const double percent = 0.8; // correcting 80% overlap
-        const double slop = 0.01;   // small value to tolerate some overlap; avoid recalculating correction for very small overlaps that cause jittering
+        const double slop = 0.001;  // small value to tolerate some overlap to reduce jittering
 
-        double correctionMagnitude = std::max(collision.penetration - slop, 0.0) / (inverseMassA + inverseMassB) * percent;
+        double correctionMagnitude = std::max(collision.penetration - slop, 0.0) / inverseMassSum;
 
+        correctionMagnitude *= percent;
         Vector3 correction = correctionMagnitude * collision.normal;
 
         bodyA.translate(-inverseMassA * correction);

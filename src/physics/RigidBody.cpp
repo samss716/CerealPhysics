@@ -3,8 +3,10 @@
 #include "physics/RigidBody.h"
 
 #include <stdexcept>
+#define GLM_ENABLE_EXPERIMENTAL
+#include <glm/gtx/quaternion.hpp>
 
-// constructor
+// constructor/initailizers
 RigidBody::RigidBody(double mass, const Vector3 &initialPosition)
     : mass(mass),
       position(initialPosition),
@@ -12,8 +14,14 @@ RigidBody::RigidBody(double mass, const Vector3 &initialPosition)
       acceleration(0.0),
       accumForce(0.0),
       halfExtents(0.01, 0.01, 0.01),
-      collisionRadius(0.01)
+      collisionRadius(0.01),
+      angularVelocity(0.0),
+      angularAcceleration(0.0),
+      orientation(1.0, 0.0, 0.0, 0.0),
+      accumTorque(0.0),
+      inverseInertiaTensor(0.0)
 {
+    updateInertiaTensor();
     if (mass <= 0.0)
     {
         throw std::invalid_argument("RigidBody mass must be positive.");
@@ -80,6 +88,9 @@ void RigidBody::setHalfExtents(const Vector3 &halfExtents)
         throw std::invalid_argument("Half extents can not be negative.");
     }
     this->halfExtents = halfExtents;
+
+    // dimenstions changes, recaculate inertia
+    updateInertiaTensor();
 }
 
 // get collision sphere radius; lets PhysicsWorld retrieve radius.
@@ -106,4 +117,75 @@ void RigidBody::applyImpulse(const Vector3 &impulse)
 void RigidBody::translate(const Vector3 &displacement)
 {
     position += displacement; // implementing translate function to allow PhysicsWorld to move body by specified displacement vector without exposing private variable. used to resolve collisions by moving bodies apart.
+}
+
+void RigidBody::applyForceAtPoint(
+    const Vector3 &force,
+    const Vector3 &point)
+{
+    // calculate displacement from center of mass to force application point
+    Vector3 r = point - position; // lever arm calculation; pos reps center of mass
+
+    // calc torque using cross prod
+    Vector3 torque = glm::cross(r, force); // t = r X F
+
+    // accumulate linear force
+    accumForce += force;
+
+    // accumulate rotational force (torque)
+    accumTorque += torque;
+}
+
+void RigidBody::updateInertiaTensor() // assuming all halfextents are positive and mass > 0
+{
+    // calcing diagonal moments of inertia in relation to a solid box
+    double Ixx = (1.0 / 3.0) * mass *
+                 (halfExtents.y * halfExtents.y +
+                  halfExtents.z * halfExtents.z);
+
+    double Iyy = (1.0 / 3.0) * mass *
+                 (halfExtents.x * halfExtents.x +
+                  halfExtents.z * halfExtents.z);
+
+    double Izz = (1.0 / 3.0) * mass *
+                 (halfExtents.x * halfExtents.x +
+                  halfExtents.y * halfExtents.y);
+
+    // reset inverse inertia tensor
+    inverseInertiaTensor = glm::dmat3(0.0);
+
+    // Store the inverse of each diagonal value
+    inverseInertiaTensor[0][0] = 1.0 / Ixx;
+    inverseInertiaTensor[1][1] = 1.0 / Iyy;
+    inverseInertiaTensor[2][2] = 1.0 / Izz;
+}
+
+void RigidBody::integrateAngular(double deltaTime)
+{
+    if (deltaTime <= 0.0)
+    {
+        throw std::invalid_argument("Delta time must be positive.");
+    }
+    // transform inverse inertia tensor into world space
+    glm::dmat3 inverseInertiaWorld = getInverseInertiaTensorWorld();
+
+    // calculate angular acceleration from accumulated torque
+    angularAcceleration = inverseInertiaWorld * accumTorque;
+
+    // update angular velocity
+    angularVelocity += angularAcceleration * deltaTime;
+
+    // clear accumulated torque for next timestep
+    accumTorque = Vector3(0.0);
+}
+
+glm::dmat3 RigidBody::getInverseInertiaTensorWorld() const
+{
+    // convert objs oreientation quat into rotation matrix
+    glm::dmat3 rotation = glm::mat3_cast(orientation);
+
+    // transform local inverse inertia tensor into world space
+    return rotation *
+           inverseInertiaTensor *
+           glm::transpose(rotation);
 }
