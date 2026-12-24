@@ -38,7 +38,7 @@ void PhysicsWorld::addBody(double mass, const Vector3 &initialPosition)
 }
 
 // Advance sim by one timestep
-void PhysicsWorld::step(double deltaTime)
+void PhysicsWorld::step(double deltaTime) // loop
 {
     for (RigidBody &body : bodies) // sim loop; access by reference
     {
@@ -47,6 +47,7 @@ void PhysicsWorld::step(double deltaTime)
         body.applyForce(gravityForce);
         body.integrate(deltaTime);
         body.integrateAngular(deltaTime);
+        body.integrateOrientation(deltaTime);
     }
     resolveCollisions(); // resolve collisions after all bodies have been updated
 }

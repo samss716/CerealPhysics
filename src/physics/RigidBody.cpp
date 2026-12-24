@@ -179,6 +179,28 @@ void RigidBody::integrateAngular(double deltaTime)
     accumTorque = Vector3(0.0);
 }
 
+void RigidBody::integrateOrientation(double deltaTime)
+{
+    if (deltaTime <= 0.0)
+    {
+        throw std::invalid_argument("Delta time must be positive.");
+    }
+
+    // calculate magnitude of angular velocity
+    double angularSpeed = glm::length(angularVelocity);
+
+    // avoid dividing by zero when there is no rotation
+    if (angularSpeed > 1e-8) // epsilon / tolerance for small angular speeds
+    {
+        Vector3 rotationAxis = angularVelocity / angularSpeed; // get axis of rotation
+        double rotationAngle = angularSpeed * deltaTime;       // calculate rotation angle based on angular speed and time step
+
+        glm::dquat deltaRotation = glm::angleAxis(rotationAngle, rotationAxis); // create quaternion representing the delta rotation
+
+        orientation = glm::normalize(deltaRotation * orientation); // update orientation by applying delta rotation
+    }
+}
+
 glm::dmat3 RigidBody::getInverseInertiaTensorWorld() const
 {
     // convert objs oreientation quat into rotation matrix

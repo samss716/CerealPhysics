@@ -59,7 +59,9 @@ public:
 
     void applyImpulse(const Vector3 &impulse); // impulse function
 
-    void integrateAngular(double deltaTime); // update angular velocity and orientation
+    void integrateAngular(double deltaTime); // update angular velocity
+
+    void integrateOrientation(double deltaTime); // update body's rotation and orientation based on angular velocity
 
     // accessor getter
     double getMass() const;
