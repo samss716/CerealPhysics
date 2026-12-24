@@ -201,6 +201,16 @@ void RigidBody::integrateOrientation(double deltaTime)
     }
 }
 
+const Vector3 &RigidBody::getAngularVelocity() const
+{
+    return angularVelocity;
+}
+
+const glm::dquat &RigidBody::getOrientation() const
+{
+    return orientation;
+}
+
 glm::dmat3 RigidBody::getInverseInertiaTensorWorld() const
 {
     // convert objs oreientation quat into rotation matrix

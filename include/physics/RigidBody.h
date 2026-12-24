@@ -79,5 +79,9 @@ public:
 
     void updateInertiaTensor();
 
+    // getters to test applied forces away from center of mass causing rotation
+    const Vector3 &getAngularVelocity() const;
+    const glm::dquat &getOrientation() const;
+
     glm::dmat3 getInverseInertiaTensorWorld() const;
 };
