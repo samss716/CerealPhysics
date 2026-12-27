@@ -239,3 +239,9 @@ glm::dmat3 RigidBody::getInverseInertiaTensorWorld() const
            inverseInertiaTensor *
            glm::transpose(rotation);
 }
+
+Vector3 RigidBody::getVelocityAtPoint(const Vector3 &point) const
+{
+    Vector3 r = point - position;                     // lever arm from center of mass to the specified point
+    return velocity + glm::cross(angularVelocity, r); // velocity at the point = linear velocity + angular velocity contribution
+}

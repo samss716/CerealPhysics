@@ -85,5 +85,7 @@ public:
     const Vector3 &getAngularVelocity() const;
     const glm::dquat &getOrientation() const;
 
+    Vector3 getVelocityAtPoint(const Vector3 &point) const; // get velocity at a specific point on the body
+
     glm::dmat3 getInverseInertiaTensorWorld() const;
 };

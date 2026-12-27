@@ -140,11 +140,9 @@ void PhysicsWorld::resolveCollisions(double restitution)
         RigidBody &bodyB = bodies[collision.bodyBIndex];
 
         // Calculate relative velocity
-        Vector3 relativeVelocity = bodyB.getVelocity() - bodyA.getVelocity();
-
-        // project relative velocity onto the unit collision normal.
-        // result is a scalar representing relative speed along the normal.
-        double velocityAlongNormal = glm::dot(relativeVelocity, collision.normal);
+        Vector3 velcoityA = bodyA.getVelocityAtPoint(collision.contactPoint);
+        Vector3 velcoityB = bodyB.getVelocityAtPoint(collision.contactPoint);
+        Vector3 relativeVelocity = velcoityB - velcoityA;
 
         // Calculate impulse scalar/inverse massess
         double inverseMassA = 1.0 / bodyA.getMass();
@@ -152,13 +150,30 @@ void PhysicsWorld::resolveCollisions(double restitution)
 
         double inverseMassSum = inverseMassA + inverseMassB;
 
-        // normal impulse
-        double normalImpulseMagnitude = 0.0;
+        // project relative velocity onto the unit collision normal.
+        // result is a scalar representing relative speed along the normal.
+        double velocityAlongNormal = glm::dot(relativeVelocity, collision.normal);
 
         if (velocityAlongNormal < 0.0) // impulse calculation only if bodies are moving towards each other; want positional correction even if they are moving apart to prevent sinking due to numerical errors
         {
+            // calculate lever arms from center of mass to contact point
+            Vector3 rA = collision.contactPoint - bodyA.getPosition();
+            Vector3 rB = collision.contactPoint - bodyB.getPosition();
+
+            // get each body's inverse inertia tensor in world space
+            glm::dmat3 inverseInertiaA = bodyA.getInverseInertiaTensorWorld();
+            glm::dmat3 inverseInertiaB = bodyB.getInverseInertiaTensorWorld();
+
+            // calc rotatinal resistence for each body
+            Vector3 rotationalA = glm::cross(inverseInertiaA * glm::cross(rA, collision.normal), rA);
+            Vector3 rotationalB = glm::cross(inverseInertiaB * glm::cross(rB, collision.normal), rB);
+            // cross cals angular effect of an impulse along collision normal
+
+            // combine linear and rotational effects on resistence
+            double effectiveMass = inverseMassSum + glm::dot(collision.normal, rotationalA + rotationalB);
+
             // calc impulse magnitude
-            normalImpulseMagnitude = -(1.0 + restitution) * velocityAlongNormal / inverseMassSum;
+            double normalImpulseMagnitude = -(1.0 + restitution) * velocityAlongNormal / effectiveMass;
 
             // convert scalar impulse into a vector
             //  Apply impulse to both bodies
@@ -168,8 +183,11 @@ void PhysicsWorld::resolveCollisions(double restitution)
             bodyA.applyImpulseAtPoint(-normalImpulse, collision.contactPoint);
             bodyB.applyImpulseAtPoint(normalImpulse, collision.contactPoint);
 
-            // recalculating relative velocity after normal impulse to apply friction impulse
-            relativeVelocity = bodyB.getVelocity() - bodyA.getVelocity();
+            // end of normal impulse application
+            //  recalculating relative velocity after normal impulse to apply friction impulse
+            Vector3 velocityA = bodyA.getVelocityAtPoint(collision.contactPoint);
+            Vector3 velocityB = bodyB.getVelocityAtPoint(collision.contactPoint);
+            relativeVelocity = velocityB - velocityA;
 
             // calculating tangential velocity for friction impulse; vector projection subtraction. Removes normal component of relative velocity to leave only tangential sliding.
             Vector3 tangentVelocity = relativeVelocity - glm::dot(relativeVelocity, collision.normal) * collision.normal;
