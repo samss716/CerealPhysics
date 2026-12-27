@@ -59,6 +59,8 @@ public:
 
     void applyImpulse(const Vector3 &impulse); // impulse function
 
+    void applyImpulseAtPoint(const Vector3 &impulse, const Vector3 &point); // apply impulse at a specific point on the body
+
     void integrateAngular(double deltaTime); // update angular velocity
 
     void integrateOrientation(double deltaTime); // update body's rotation and orientation based on angular velocity

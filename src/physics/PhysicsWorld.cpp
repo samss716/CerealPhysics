@@ -111,8 +111,15 @@ std::vector<CollisionInfo> PhysicsWorld::detectNarrowPhaseCollisions() const
             // calculate penetration depth
             double penetration = combinedRadius - distance;
 
+            // calculate approx contact points on each sphere
+            Vector3 contactPointA = bodyA.getPosition() + normal * bodyA.getCollisionRadius();
+            Vector3 contactPointB = bodyB.getPosition() - normal * bodyB.getCollisionRadius();
+
+            // Average the two surface contact points to get an approx single contact point
+            Vector3 contactPoint = (contactPointA + contactPointB) * 0.5;
+
             // store collision information
-            confirmedCollisions.push_back({pair.first, pair.second, normal, penetration});
+            confirmedCollisions.push_back({pair.first, pair.second, normal, contactPoint, penetration});
         }
     }
 
@@ -158,8 +165,8 @@ void PhysicsWorld::resolveCollisions(double restitution)
             Vector3 normalImpulse = normalImpulseMagnitude * collision.normal;
 
             // apply equal and opposite impulses to the two bodies
-            bodyA.applyImpulse(-normalImpulse);
-            bodyB.applyImpulse(normalImpulse);
+            bodyA.applyImpulseAtPoint(-normalImpulse, collision.contactPoint);
+            bodyB.applyImpulseAtPoint(normalImpulse, collision.contactPoint);
 
             // recalculating relative velocity after normal impulse to apply friction impulse
             relativeVelocity = bodyB.getVelocity() - bodyA.getVelocity();
@@ -190,8 +197,8 @@ void PhysicsWorld::resolveCollisions(double restitution)
                 }
 
                 // Apply equal and opposite friction impulses to the two bodies
-                bodyA.applyImpulse(-frictionImpulse);
-                bodyB.applyImpulse(frictionImpulse);
+                bodyA.applyImpulseAtPoint(-frictionImpulse, collision.contactPoint);
+                bodyB.applyImpulseAtPoint(frictionImpulse, collision.contactPoint);
             }
         }
 
