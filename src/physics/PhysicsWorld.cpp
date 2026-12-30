@@ -128,34 +128,57 @@ std::vector<CollisionInfo> PhysicsWorld::detectNarrowPhaseCollisions() const
 // Collision response: Impulse solver
 void PhysicsWorld::resolveCollisions(double restitution)
 {
-    auto collisions = detectNarrowPhaseCollisions(); // getting all confirmed collisions from narrow phase
+    // detect all contacts for this simulation step
+    std::vector<CollisionInfo> collisions = detectNarrowPhaseCollisions(); // getting all confirmed collisions from narrow phase
 
     // adding friction coefficients
     const double staticFriction = 0.5;
     const double dynamicFriction = 0.3; // tuning values
 
-    for (const CollisionInfo &collision : collisions)
+    // store target restitution velocity for each collision
+    std::vector<double> restitutionTargets(collisions.size(), 0.0);
+
+    // calculate restitution targets for each collision before applying impulses
+    for (std::size_t i = 0; i < collisions.size(); ++i)
     {
+        const CollisionInfo &collision = collisions[i];
+
         RigidBody &bodyA = bodies[collision.bodyAIndex];
         RigidBody &bodyB = bodies[collision.bodyBIndex];
 
         // Calculate relative velocity
-        Vector3 velcoityA = bodyA.getVelocityAtPoint(collision.contactPoint);
-        Vector3 velcoityB = bodyB.getVelocityAtPoint(collision.contactPoint);
-        Vector3 relativeVelocity = velcoityB - velcoityA;
+        Vector3 relativeVelocity =
+            bodyB.getVelocityAtPoint(collision.contactPoint) -
+            bodyA.getVelocityAtPoint(collision.contactPoint);
 
-        // Calculate impulse scalar/inverse massess
-        double inverseMassA = 1.0 / bodyA.getMass();
-        double inverseMassB = 1.0 / bodyB.getMass();
+        double initalVelocityAlongNormal =
+            glm::dot(relativeVelocity, collision.normal);
 
-        double inverseMassSum = inverseMassA + inverseMassB;
-
-        // project relative velocity onto the unit collision normal.
-        // result is a scalar representing relative speed along the normal.
-        double velocityAlongNormal = glm::dot(relativeVelocity, collision.normal);
-
-        if (velocityAlongNormal < 0.0) // impulse calculation only if bodies are moving towards each other; want positional correction even if they are moving apart to prevent sinking due to numerical errors
+        if (initalVelocityAlongNormal < 0.0)
         {
+            restitutionTargets[i] =
+                -restitution * initalVelocityAlongNormal;
+        }
+    }
+
+    // repeatdly resolve contacts
+    for (int iteration = 0;
+         iteration < solverIterations;
+         ++iteration)
+    {
+        for (std::size_t i = 0; i < collisions.size(); ++i)
+        {
+            CollisionInfo &collision = collisions[i];
+
+            RigidBody &bodyA = bodies[collision.bodyAIndex];
+            RigidBody &bodyB = bodies[collision.bodyBIndex];
+
+            // Calculate inverse masses
+            double inverseMassA = 1.0 / bodyA.getMass();
+            double inverseMassB = 1.0 / bodyB.getMass();
+
+            double inverseMassSum = inverseMassA + inverseMassB;
+
             // calculate lever arms from center of mass to contact point
             Vector3 rA = collision.contactPoint - bodyA.getPosition();
             Vector3 rB = collision.contactPoint - bodyB.getPosition();
@@ -164,72 +187,151 @@ void PhysicsWorld::resolveCollisions(double restitution)
             glm::dmat3 inverseInertiaA = bodyA.getInverseInertiaTensorWorld();
             glm::dmat3 inverseInertiaB = bodyB.getInverseInertiaTensorWorld();
 
-            // calc rotatinal resistence for each body
-            Vector3 rotationalA = glm::cross(inverseInertiaA * glm::cross(rA, collision.normal), rA);
-            Vector3 rotationalB = glm::cross(inverseInertiaB * glm::cross(rB, collision.normal), rB);
-            // cross cals angular effect of an impulse along collision normal
+            // calc effective mass along specified direction
+            auto calculateEffectiveMass = [&](const Vector3 &direction)
+            {
+                // calc rotatinal resistence for each body
+                Vector3 rotationalA = glm::cross(inverseInertiaA * glm::cross(rA, direction), rA);
+                Vector3 rotationalB = glm::cross(inverseInertiaB * glm::cross(rB, direction), rB);
+                // cross cals angular effect of an impulse along collision normal
 
-            // combine linear and rotational effects on resistence
-            double effectiveMass = inverseMassSum + glm::dot(collision.normal, rotationalA + rotationalB);
+                return inverseMassSum + glm::dot(direction, rotationalA + rotationalB);
+            };
+
+            // NORMAL IMPULSE
+            Vector3 relativeVelocity =
+                bodyB.getVelocityAtPoint(collision.contactPoint) -
+                bodyA.getVelocityAtPoint(collision.contactPoint);
 
             // calc impulse magnitude
-            double normalImpulseMagnitude = -(1.0 + restitution) * velocityAlongNormal / effectiveMass;
+            double velocityAlongNormal = glm::dot(relativeVelocity, collision.normal);
+            double normalEffectiveMass = calculateEffectiveMass(collision.normal);
 
-            // convert scalar impulse into a vector
-            //  Apply impulse to both bodies
-            Vector3 normalImpulse = normalImpulseMagnitude * collision.normal;
+            if (normalEffectiveMass > 1e-8)
+            {
+                // store previous accumlated impulse
+                double oldNormalImpulse = collision.accumulatedNormalImpulse;
 
-            // apply equal and opposite impulses to the two bodies
-            bodyA.applyImpulseAtPoint(-normalImpulse, collision.contactPoint);
-            bodyB.applyImpulseAtPoint(normalImpulse, collision.contactPoint);
+                // calculate the proposed change
+                double deltaNormalImpulse = -(velocityAlongNormal - restitutionTargets[i]) / normalEffectiveMass;
 
-            // end of normal impulse application
-            //  recalculating relative velocity after normal impulse to apply friction impulse
-            Vector3 velocityA = bodyA.getVelocityAtPoint(collision.contactPoint);
-            Vector3 velocityB = bodyB.getVelocityAtPoint(collision.contactPoint);
-            relativeVelocity = velocityB - velocityA;
+                // accumulate the impulse, preventing negative values
+                collision.accumulatedNormalImpulse = std::max(
+                    oldNormalImpulse + deltaNormalImpulse, 0.0);
 
-            // calculating tangential velocity for friction impulse; vector projection subtraction. Removes normal component of relative velocity to leave only tangential sliding.
-            Vector3 tangentVelocity = relativeVelocity - glm::dot(relativeVelocity, collision.normal) * collision.normal;
+                // calculate the actual change after clamping
+                //  only applying differences from previous iteration
+                deltaNormalImpulse =
+                    collision.accumulatedNormalImpulse -
+                    oldNormalImpulse;
 
-            // isolating tangential motion to calculate how much friction should oppose it. Converts tangetial velocity into unit direction vector.
+                Vector3 normalImpulse =
+                    deltaNormalImpulse * collision.normal;
+
+                bodyA.applyImpulseAtPoint(
+                    -normalImpulse,
+                    collision.contactPoint);
+
+                bodyB.applyImpulseAtPoint(
+                    normalImpulse,
+                    collision.contactPoint);
+            }
+            // friction impulse
+            // recalculate contact-point velocities after normal impulse
+
+            relativeVelocity =
+                bodyB.getVelocityAtPoint(collision.contactPoint) -
+                bodyA.getVelocityAtPoint(collision.contactPoint);
+
+            // Remove the normal component to isolate tangential motion.
+            Vector3 tangentVelocity =
+                relativeVelocity -
+                glm::dot(relativeVelocity, collision.normal) * collision.normal;
+
             double tangentLength = glm::length(tangentVelocity);
 
-            if (tangentLength > 1e-8) // avoid division by zero
+            if (tangentLength > 1e-8 && collision.accumulatedNormalImpulse > 0.0)
             {
-                tangentVelocity /= tangentLength; // normalize to get tangent direction
+                // Normalize the friction direction.
+                Vector3 tangent = tangentVelocity / tangentLength;
 
-                // Calculate unconstrained friction impulse needed to eliminate relative tangential velcoity.
-                double frictionImpulseMagnitude = -glm::dot(relativeVelocity, tangentVelocity) / inverseMassSum;
+                // Calculate rotational resistance along the tangent.
+                double frictionEffectiveMass =
+                    calculateEffectiveMass(tangent);
 
-                Vector3 frictionImpulse;
-
-                // static friction: if friction impulse is less than normal impulse * static friction coefficient, use static friction; otherwise, use dynamic friction
-                if (std::abs(frictionImpulseMagnitude) < normalImpulseMagnitude * staticFriction)
+                if (frictionEffectiveMass > 1e-8)
                 {
-                    frictionImpulse = frictionImpulseMagnitude * tangentVelocity; // static friction
-                }
-                else
-                {
-                    frictionImpulse = -normalImpulseMagnitude * dynamicFriction * tangentVelocity; // dynamic friction
-                }
+                    // calculate additional friction impulse
+                    double deltaFrictionMagnitude = -glm::dot(relativeVelocity, tangent) / frictionEffectiveMass;
 
-                // Apply equal and opposite friction impulses to the two bodies
-                bodyA.applyImpulseAtPoint(-frictionImpulse, collision.contactPoint);
-                bodyB.applyImpulseAtPoint(frictionImpulse, collision.contactPoint);
+                    Vector3 oldTangentImpulse = collision.accumulatedTangentImpulse;
+
+                    Vector3 candidateTangentImpulse = oldTangentImpulse + deltaFrictionMagnitude * tangent;
+
+                    // static friction limit
+                    double maxStaticFriction = staticFriction * collision.accumulatedNormalImpulse;
+
+                    double candidateLength =
+                        glm::length(candidateTangentImpulse);
+
+                    if (candidateLength > maxStaticFriction)
+                    {
+                        if (candidateLength > 1e-8)
+                        {
+                            // clamp to dynamic friction limit
+                            candidateTangentImpulse =
+                                (candidateTangentImpulse / candidateLength) *
+                                (dynamicFriction *
+                                 collision.accumulatedNormalImpulse);
+                        }
+                    }
+
+                    // store new accumulated friction impulse
+                    collision.accumulatedTangentImpulse = candidateTangentImpulse;
+
+                    // apply change from previous iteration
+                    Vector3 deltaTangentImpulse = candidateTangentImpulse - oldTangentImpulse;
+
+                    // Apply friction at the contact point.
+                    bodyA.applyImpulseAtPoint(
+                        -deltaTangentImpulse,
+                        collision.contactPoint);
+
+                    bodyB.applyImpulseAtPoint(
+                        deltaTangentImpulse,
+                        collision.contactPoint);
+                }
             }
         }
+    }
+    // Positional correction to prevent sinking due to numerical errors, moves bodies apart along the collision normal based on penetration depth and inverse masses
+    const double percent = 0.8; // correcting 80% overlap
+    const double slop = 0.001;  // small value to tolerate some overlap to reduce jittering
 
-        // Positional correction to prevent sinking due to numerical errors, moves bodies apart along the collision normal based on penetration depth and inverse masses
-        const double percent = 0.8; // correcting 80% overlap
-        const double slop = 0.001;  // small value to tolerate some overlap to reduce jittering
+    for (const CollisionInfo &collision : collisions)
+    {
+        RigidBody &bodyA = bodies[collision.bodyAIndex];
+        RigidBody &bodyB = bodies[collision.bodyBIndex];
 
-        double correctionMagnitude = std::max(collision.penetration - slop, 0.0) / inverseMassSum;
+        double inverseMassA = 1.0 / bodyA.getMass();
+        double inverseMassB = 1.0 / bodyB.getMass();
+        double inverseMassSum = inverseMassA + inverseMassB;
+
+        if (inverseMassSum <= 0.0)
+        {
+            continue;
+        }
+
+        double correctionMagnitude =
+            std::max(collision.penetration - slop, 0.0) /
+            inverseMassSum;
 
         correctionMagnitude *= percent;
-        Vector3 correction = correctionMagnitude * collision.normal;
+
+        Vector3 correction =
+            correctionMagnitude * collision.normal;
 
         bodyA.translate(-inverseMassA * correction);
-        bodyB.translate(inverseMassB * correction); // inverse masses determine how much each body is moved based on their mass; heavier bodies move less than lighter ones
+        bodyB.translate(inverseMassB * correction);
     }
 }

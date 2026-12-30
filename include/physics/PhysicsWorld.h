@@ -21,6 +21,9 @@ private:
     // All rigid bodies in the simulation; allows for dynamic growth
     std::vector<RigidBody> bodies;
 
+    // number of iteration use to resolve collision contacts
+    int solverIterations = 8; // 8 as starting point
+
 public:
     // Constructor
     PhysicsWorld(const Vector3 &gravity);

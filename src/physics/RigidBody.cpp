@@ -21,11 +21,11 @@ RigidBody::RigidBody(double mass, const Vector3 &initialPosition)
       accumTorque(0.0),
       inverseInertiaTensor(0.0)
 {
-    updateInertiaTensor();
     if (mass <= 0.0)
     {
         throw std::invalid_argument("RigidBody mass must be positive.");
     }
+    updateInertiaTensor();
 }
 
 // apply force to body
@@ -83,7 +83,7 @@ AABB RigidBody::getAABB() const
 // setting bounding box dimensions
 void RigidBody::setHalfExtents(const Vector3 &halfExtents)
 {
-    if (halfExtents.x < 0.0 || halfExtents.y < 0.0 || halfExtents.z < 0.0)
+    if (halfExtents.x <= 0.0 || halfExtents.y <= 0.0 || halfExtents.z <= 0.0)
     {
         throw std::invalid_argument("Half extents can not be negative.");
     }
